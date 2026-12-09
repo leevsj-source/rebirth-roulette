@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>환생 룰렛</title>
+
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/topojson-client@3"></script>
+
+<style>
+body {
+  margin: 0;
+  background: #0f172a;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+}
+h1 {
+  margin-top: 35px;
+  font-size: clamp(22px, 5vw, 36px);
+}
+p {
+  color: #94a3b8;
+}
+#map {
+  width: 95%;
+  max-width: 1100px;
+  margin: 20px auto;
+}
+svg {
+  width: 100%;
+  height: auto;
+}
+.country {
+  fill: #334155;
+  stroke: #94a3b8;
+  stroke-width: 0.5;
+}
+.active {
+  fill: #facc15;
+}
+.winner {
+  fill: #22c55e;
+}
+button {
+  background: #6366f1;
+  color: white;
+  border: none;
+  border-radius: 15px;
+  padding: 18px 45px;
+  font-size: 20px;
+  font-weight: bold;
+  cursor: pointer;
+}
+button:hover {
+  background: #818cf8;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#result {
+  font-size: 32px;
+  font-weight: bold;
+  margin: 25px;
+  color: #facc15;
+}
+footer {
+  margin: 35px;
+  color: #64748b;
+  font-size: 13px;
+}
+</style>
+</head>
+
+<body>
+
+<h1>🌍 환생한다면 어느 나라에 태어날까?</h1>
+<p>세계지도 룰렛으로 무작위 국가를 뽑아보세요!</p>
+
+<div id="map"></div>
+
+<button id="start" disabled>지도 불러오는 중...</button>
+
+<div id="result">당신의 다음 목적지는?</div>
+
+<footer>재미로 즐기는 랜덤 국가 뽑기입니다.</footer>
+
+<script>
+const width = 1000;
+const height = 520;
+
+const svg = d3.select("#map")
+  .append("svg")
+  .attr("viewBox", `0 0 ${width} ${height}`);
+
+const projection = d3.geoNaturalEarth1()
+  .scale(175)
+  .translate([width / 2, height / 2]);
+
+const path = d3.geoPath(projection);
+
+const button = document.getElementById("start");
+const result = document.getElementById("result");
+
+let countries = [];
+let paths;
+
+const regionNames = new Intl.DisplayNames(
+  ["ko"], { type: "region" }
+);
+
+let countryCodes = {};
+
+function countryName(country) {
+  const code = countryCodes[String(country.id).padStart(3, "0")];
+
+  return code
+    ? regionNames.of(code)
+    : country.properties.name;
+}
+
+function flag(country) {
+  const code = countryCodes[String(country.id).padStart(3, "0")];
+
+  if (!code) return "🌍";
+
+  return [...code].map(c =>
+    String.fromCodePoint(127397 + c.charCodeAt(0))
+  ).join("");
+}
+
+async function loadMap() {
+  try {
+    const world = await d3.json(
+      "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json"
+    );
+
+    try {
+      const codes = await d3.json(
+        "https://cdn.jsdelivr.net/npm/world-countries@5/countries.json"
+      );
+
+      codes.forEach(c => {
+        if (c.ccn3 && c.cca2) {
+          countryCodes[c.ccn3] = c.cca2;
+        }
+      });
+    } catch (error) {
+      console.log("국가 코드 불러오기 실패");
+    }
+
+    countries = topojson.feature(
+      world, world.objects.countries
+    ).features.filter(c =>
+      c.properties.name !== "Antarctica"
+    );
+
+    paths = svg.selectAll("path")
+      .data(countries)
+      .join("path")
+      .attr("class", "country")
+      .attr("d", path);
+
+    button.disabled = false;
+    button.textContent = "🎲 룰렛 시작";
+
+  } catch (error) {
+    result.textContent = "지도를 불러오지 못했습니다.";
+    button.textContent = "새로고침 해주세요";
+  }
+}
+
+function spin() {
+  button.disabled = true;
+  result.textContent = "어느 나라가 선택될까요?";
+
+  let count = 0;
+  const total = 35;
+
+  function next() {
+    const selected = countries[
+      Math.floor(Math.random() * countries.length)
+    ];
+
+    paths
+      .classed("active", false)
+      .classed("winner", false);
+
+    paths
+      .filter(d => d === selected)
+      .classed("active", true);
+
+    result.textContent =
+      flag(selected) + " " + countryName(selected);
+
+    count++;
+
+    if (count < total) {
+      const delay = 40 + 500 * Math.pow(count / total, 4);
+      setTimeout(next, delay);
+    } else {
+      paths
+        .filter(d => d === selected)
+        .classed("active", false)
+        .classed("winner", true);
+
+      result.textContent =
+        "🎉 " + flag(selected) + " " + countryName(selected) + "!";
+
+      button.disabled = false;
+      button.textContent = "🔄 다시 뽑기";
+    }
+  }
+
+  next();
+}
+
+button.addEventListener("click", spin);
+
+loadMap();
+</script>
+
+</body>
+</html>
