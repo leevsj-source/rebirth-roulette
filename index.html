@@ -29,7 +29,7 @@ p {
 
 #map {
   width: 95%;
-  max-width: 1100px;
+  max-width: 1000px;
   margin: 15px auto;
 }
 
@@ -74,7 +74,7 @@ button:disabled {
 }
 
 #result {
-  width: 85%;
+  width: 80%;
   max-width: 400px;
   margin: 25px auto;
   padding: 25px;
@@ -107,6 +107,12 @@ button:disabled {
   font-weight: bold;
 }
 
+#status {
+  font-size: 14px;
+  color: #94a3b8;
+  margin: 12px;
+}
+
 footer {
   margin: 35px;
   color: #94a3b8;
@@ -119,13 +125,15 @@ footer {
 
 <h1>🌍 환생한다면 어느 나라에 태어날까?</h1>
 
-<p>국가별 인구수에 따른 확률로 나라를 뽑아보세요!</p>
+<p>세계지도 룰렛으로 당신의 다음 나라를 뽑아보세요!</p>
 
 <div id="map"></div>
 
 <button id="start" disabled>지도 불러오는 중...</button>
 
-<div id="result">
+<div id="status"></div>
+
+<div id="result" aria-live="polite">
 
   <img id="flag" alt="국기" hidden>
 
@@ -142,13 +150,13 @@ footer {
 <footer>
   인구수에 비례한 재미용 랜덤 추첨입니다.
   <br>
-  데이터 출처: World Countries / Natural Earth
+  데이터 출처: World Bank / World Countries / Natural Earth
 </footer>
 
 <script>
 
 const width = 1000;
-const height = 520;
+const height = 500;
 
 const svg = d3.select("#map")
   .append("svg")
@@ -161,6 +169,7 @@ const projection = d3.geoNaturalEarth1()
 const path = d3.geoPath(projection);
 
 const button = document.getElementById("start");
+const status = document.getElementById("status");
 
 const regionNames = new Intl.DisplayNames(
   ["ko"], { type: "region" }
@@ -171,7 +180,7 @@ let totalPopulation = 0;
 let paths;
 let marker;
 
-// 세계지도 및 인구 데이터 불러오기
+// 세계지도와 국가별 인구 데이터 불러오기
 
 async function loadMap() {
 
@@ -201,22 +210,76 @@ async function loadMap() {
 
     button.textContent = "인구 데이터 불러오는 중...";
 
-    const data = await d3.json(
-      "https://cdn.jsdelivr.net/npm/world-countries@5/countries.json"
+    // 국가 정보와 인구 데이터를 각각 불러오기
+
+    const [data, populationData] = await Promise.all([
+
+      d3.json(
+        "https://cdn.jsdelivr.net/npm/world-countries@5/countries.json"
+      ),
+
+      d3.csv(
+        "https://cdn.jsdelivr.net/gh/datasets/population@main/data/population.csv"
+      )
+
+    ]);
+
+    // 국가별 가장 최근 인구수 저장
+
+    const populationMap = new Map();
+
+    for (const row of populationData) {
+
+      const code = row["Country Code"];
+      const year = Number(row["Year"]);
+      const population = Number(row["Value"]);
+
+      if (code && Number.isFinite(year) && population > 0) {
+
+        const old = populationMap.get(code);
+
+        if (!old || year > old.year) {
+
+          populationMap.set(code, {
+            year: year,
+            population: population
+          });
+
+        }
+
+      }
+
+    }
+
+    // 국가 정보와 인구 데이터 결합
+
+    countries = data.map(c => {
+
+      const info = populationMap.get(c.cca3);
+
+      return {
+        ...c,
+        population: info?.population || 0,
+        populationYear: info?.year || 0
+      };
+
+    }).filter(c =>
+      c.independent === true &&
+      c.population > 0
     );
 
-    countries = data.filter(c =>
-      c.independent === true &&
-      Number(c.population) > 0
-    );
+    // 추첨 대상 전체 인구 계산
 
     totalPopulation = countries.reduce(
-      (sum, c) => sum + Number(c.population), 0
+      (sum, c) => sum + c.population, 0
     );
 
     if (!totalPopulation) {
       throw new Error("인구 데이터가 없습니다.");
     }
+
+    status.textContent =
+      "추첨 대상: " + countries.length + "개 국가";
 
     button.disabled = false;
     button.textContent = "🎲 룰렛 시작";
@@ -245,7 +308,7 @@ function pickCountry() {
 
   for (const country of countries) {
 
-    random -= Number(country.population);
+    random -= country.population;
 
     if (random < 0) {
       return country;
@@ -257,9 +320,9 @@ function pickCountry() {
 
 }
 
-// 국가 정보 및 실제 국기 표시
+// 국가 정보 및 국기 표시
 
-function showCountry(country) {
+function showCountry(country, finished) {
 
   const name = regionNames.of(country.cca2);
 
@@ -273,10 +336,11 @@ function showCountry(country) {
     country.cca2.toLowerCase() +
     ".png";
 
+  flag.alt = name + " 국기";
   flag.hidden = false;
 
   document.getElementById("name").textContent =
-    name;
+    finished ? "🎉 " + name : name;
 
   document.getElementById("capital").textContent =
     "수도: " +
@@ -284,8 +348,8 @@ function showCountry(country) {
 
   document.getElementById("population").textContent =
     "인구: " +
-    Number(country.population).toLocaleString("ko-KR") +
-    "명";
+    country.population.toLocaleString("ko-KR") +
+    "명 (" + country.populationYear + "년)";
 
   document.getElementById("probability").textContent =
     "당첨 확률: " +
@@ -310,11 +374,10 @@ function highlight(country, finished) {
   );
 
   selected.classed(
-    finished ? "winner" : "active",
-    true
+    finished ? "winner" : "active", true
   );
 
-  // 작은 섬나라는 점으로 표시
+  // 작은 섬나라는 지도 위에 점으로 표시
 
   if (selected.empty() && country.latlng?.length === 2) {
 
@@ -341,7 +404,11 @@ function spin() {
   button.textContent = "🌍 룰렛 돌아가는 중...";
 
   let count = 0;
-  const total = 45;
+  const total = 40;
+
+  // 최종 당첨 국가를 인구 비례 확률로 결정
+
+  const winner = pickCountry();
 
   function next() {
 
@@ -350,25 +417,24 @@ function spin() {
     const finished = count >= total;
 
     const country = finished
-      ? pickCountry()
+      ? winner
       : countries[
           Math.floor(Math.random() * countries.length)
         ];
 
     highlight(country, finished);
-    showCountry(country);
+    showCountry(country, finished);
 
     if (!finished) {
 
+      // 시간이 지날수록 룰렛 속도가 느려짐
+
       const delay =
-        30 + 700 * Math.pow(count / total, 4);
+        25 + 650 * Math.pow(count / total, 5);
 
       setTimeout(next, delay);
 
     } else {
-
-      document.getElementById("name").textContent =
-        "🎉 " + regionNames.of(country.cca2);
 
       button.disabled = false;
       button.textContent = "🔄 다시 뽑기";
@@ -389,5 +455,3 @@ loadMap();
 
 </body>
 </html>
-
-
